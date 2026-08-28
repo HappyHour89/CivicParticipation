@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@theme {
+  /* type */
+  --font-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  /* paper + ink */
+  --color-paper: #f6f4ef;
+  --color-paper-raised: #ffffff;
+  --color-paper-sunken: #ece8de;
+  --color-ink: #1c2422;
+  --color-ink-soft: #4c554f;
+  --color-ink-faint: #8b9188;
+  --color-line: #dcd7c9;
+  --color-line-strong: #c3bda9;
+
+  /* reference blue — primary */
+  --color-reference: #24425f;
+  --color-reference-hover: #1a3049;
+  --color-reference-soft: #e4ebf1;
+
+  /* highlighter amber — the annotation motif */
+  --color-highlighter: #eab73c;
+  --color-highlighter-strong: #d99a1b;
+  --color-highlighter-soft: rgba(234, 183, 60, 0.28);
+  --color-highlighter-faint: rgba(234, 183, 60, 0.14);
+
+  /* category accents (used sparingly — a tag, a border, an icon) */
+  --color-immigration: #2f6f5e;
+  --color-immigration-soft: #e2eeea;
+  --color-taxes: #5b4a8a;
+  --color-taxes-soft: #e9e5f3;
+  --color-legal: #8a3b2f;
+  --color-legal-soft: #f3e4e0;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* Plain Terms intentionally ships one calm light theme — a reference-desk
+     surface, not a dashboard — rather than a mirrored dark mode. */
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+
+code, .citation {
+  font-family: var(--font-mono);
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-reference);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+::selection {
+  background: var(--color-highlighter-soft);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  background: var(--color-ink);
+  color: var(--color-paper);
+  padding: 0.75rem 1.25rem;
+  border-radius: 0 0 var(--radius-sm) 0;
+  z-index: 100;
+}
+
+.skip-link:focus {
+  left: 0;
+}

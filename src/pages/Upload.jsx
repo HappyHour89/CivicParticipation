@@ -1,0 +1,235 @@
+import { useCallback, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { motion } from 'motion/react'
+import { getCategory } from '../data/categories.js'
+import { ACCEPTED_TYPES, MAX_FILE_BYTES, annotateDocument, languages } from '../lib/anthropic.js'
+import AnnotationCard from '../components/AnnotationCard.jsx'
+import NotFound from './NotFound.jsx'
+
+const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,.pdf'
+const STATUS = { IDLE: 'idle', ANALYZING: 'analyzing', DONE: 'done', ERROR: 'error' }
+
+function formatSize(bytes) {
+  return `${Math.round(bytes / 1024)} KB`
+}
+
+export default function Upload() {
+  const { categoryId } = useParams()
+  const category = getCategory(categoryId)
+
+  const [file, setFile] = useState(null)
+  const [previewUrl, setPreviewUrl] = useState(null)
+  const [language, setLanguage] = useState('en')
+  const [status, setStatus] = useState(STATUS.IDLE)
+  const [error, setError] = useState(null)
+  const [results, setResults] = useState(null)
+  const [dragActive, setDragActive] = useState(false)
+  const inputRef = useRef(null)
+  const resultsRef = useRef(null)
+
+  const pickFile = useCallback((candidate) => {
+    setError(null)
+    setResults(null)
+    if (!candidate) return
+    if (!ACCEPTED_TYPES.includes(candidate.type)) {
+      setError('That file type isn’t supported. Upload a JPEG, PNG, WEBP, or PDF.')
+      return
+    }
+    if (candidate.size > MAX_FILE_BYTES) {
+      setError('That file is larger than 10MB. Try a single page, or a lower-resolution scan.')
+      return
+    }
+    setFile(candidate)
+    setPreviewUrl(candidate.type === 'application/pdf' ? null : URL.createObjectURL(candidate))
+  }, [])
+
+  const handleDrop = useCallback(
+    (e) => {
+      e.preventDefault()
+      setDragActive(false)
+      pickFile(e.dataTransfer.files?.[0])
+    },
+    [pickFile],
+  )
+
+  const handleSubmit = useCallback(
+    async (e) => {
+      e.preventDefault()
+      if (!file || !category) return
+      setStatus(STATUS.ANALYZING)
+      setError(null)
+      try {
+        const annotations = await annotateDocument({ file, categoryId: category.id, languageCode: language })
+        setResults(annotations)
+        setStatus(STATUS.DONE)
+        requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      } catch (err) {
+        setError(err.message ?? 'Something went wrong analyzing that document.')
+        setStatus(STATUS.ERROR)
+      }
+    },
+    [file, category, language],
+  )
+
+  const reset = useCallback(() => {
+    setFile(null)
+    setPreviewUrl(null)
+    setResults(null)
+    setStatus(STATUS.IDLE)
+    setError(null)
+    if (inputRef.current) inputRef.current.value = ''
+  }, [])
+
+  if (!category) return <NotFound />
+
+  return (
+    <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8 sm:py-20">
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+        <span
+          className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium"
+          style={{ background: `var(--color-${category.color}-soft)`, color: `var(--color-${category.color})` }}
+        >
+          {category.name} upload
+        </span>
+        <h1 className="mt-4 text-4xl">Upload your document</h1>
+        <p className="mt-3 max-w-xl text-[var(--color-ink-soft)]">{category.uploadCopy}</p>
+        <p className="mt-2 text-xs text-[var(--color-ink-faint)]">
+          JPEG, PNG, WEBP, or PDF · up to 10MB · one page at a time. Nothing you upload is stored — it's used to
+          generate your explanation, then discarded.
+        </p>
+        <Link
+          to={`/${category.id}/glossary`}
+          className="mt-2 inline-block text-xs font-medium text-[var(--color-reference)] underline underline-offset-2"
+        >
+          Prefer to browse terms without uploading? Visit the glossary →
+        </Link>
+      </motion.div>
+
+      {status !== STATUS.DONE && (
+        <motion.form
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.08 }}
+          onSubmit={handleSubmit}
+          className="mt-8"
+        >
+          <div
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDragActive(true)
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDrop}
+            className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
+              dragActive ? 'border-[var(--color-reference)] bg-[var(--color-reference-soft)]' : 'border-[var(--color-line-strong)] bg-[var(--color-paper-raised)]'
+            }`}
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              id="file-input"
+              accept={ACCEPT_ATTR}
+              className="sr-only"
+              onChange={(e) => pickFile(e.target.files?.[0])}
+            />
+            {file ? (
+              <div className="flex flex-col items-center gap-3">
+                {previewUrl ? (
+                  <img src={previewUrl} alt={`Preview of ${file.name}`} className="max-h-56 rounded-md border border-[var(--color-line)] object-contain" />
+                ) : (
+                  <div className="citation rounded-md border border-[var(--color-line)] bg-[var(--color-paper-sunken)] px-4 py-3 text-xs">PDF selected</div>
+                )}
+                <p className="text-sm font-medium">{file.name}</p>
+                <p className="text-xs text-[var(--color-ink-faint)]">{formatSize(file.size)}</p>
+                <button type="button" onClick={reset} className="text-xs font-medium text-[var(--color-reference)] underline underline-offset-2">
+                  Choose a different file
+                </button>
+              </div>
+            ) : (
+              <label htmlFor="file-input" className="flex cursor-pointer flex-col items-center gap-3">
+                <svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" className="text-[var(--color-ink-faint)]">
+                  <path d="M12 16V4m0 0L7 9m5-5l5 5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                </svg>
+                <span className="text-sm font-medium text-[var(--color-ink)]">
+                  Drop a file here, or <span className="text-[var(--color-reference)] underline underline-offset-2">browse</span>
+                </span>
+                <span className="text-xs text-[var(--color-ink-faint)]">JPEG, PNG, WEBP, or PDF — up to 10MB</span>
+              </label>
+            )}
+          </div>
+
+          <div className="mt-5 flex flex-col gap-2 sm:max-w-xs">
+            <label htmlFor="language-select" className="text-sm font-medium">
+              Explain results in
+            </label>
+            <select
+              id="language-select"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              className="rounded-md border border-[var(--color-line)] bg-[var(--color-paper-raised)] px-3 py-2 text-sm outline-none focus-visible:border-[var(--color-reference)]"
+            >
+              {languages.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {error && (
+            <p role="alert" className="mt-4 rounded-md border border-[var(--color-legal)]/30 bg-[var(--color-legal-soft)] px-4 py-3 text-sm text-[var(--color-legal)]">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={!file || status === STATUS.ANALYZING}
+            className="mt-6 inline-flex items-center gap-2 rounded-md bg-[var(--color-reference)] px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-[var(--color-reference-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {status === STATUS.ANALYZING ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                />
+                Reading your document…
+              </>
+            ) : (
+              'Explain this document'
+            )}
+          </button>
+          <p className="mt-2 text-xs text-[var(--color-ink-faint)]" aria-live="polite">
+            {status === STATUS.ANALYZING ? 'Analyzing — this usually takes a few seconds.' : ''}
+          </p>
+        </motion.form>
+      )}
+
+      {status === STATUS.DONE && results && (
+        <div ref={resultsRef} className="mt-10 scroll-mt-24">
+          <div className="mb-6 flex items-center justify-between">
+            <h2 className="text-2xl">What this document says</h2>
+            <button type="button" onClick={reset} className="text-sm font-medium text-[var(--color-reference)] underline underline-offset-2">
+              Upload another page
+            </button>
+          </div>
+          {results.length === 0 ? (
+            <p className="text-sm text-[var(--color-ink-soft)]">
+              We didn't find fields to annotate on this page. Try uploading a different page of the document.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {results.map((annotation, i) => (
+                <AnnotationCard key={`${annotation.field}-${i}`} annotation={annotation} index={i} />
+              ))}
+            </div>
+          )}
+          <p className="mt-8 text-xs text-[var(--color-ink-faint)]">
+            This explains what the document says — it isn't legal or tax advice about your specific situation.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
