@@ -3,8 +3,20 @@ import { getPrompt } from '../data/prompts.js'
 const API_URL = 'https://api.anthropic.com/v1/messages'
 const MODEL = 'claude-sonnet-5'
 
-export const MAX_FILE_BYTES = 10 * 1024 * 1024 // 10MB
 export const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+
+// Real Anthropic API limits (platform.claude.com/docs: vision.md, pdf-support.md):
+// images cap at 10MB base64-encoded per image; the whole request body (document +
+// prompt text) caps at 32MB. Base64 inflates raw bytes by ~4/3, so we budget against
+// the encoded limits directly rather than an arbitrary raw-byte number.
+const BASE64_EXPANSION = 4 / 3
+export const MAX_IMAGE_ENCODED_BYTES = 10 * 1024 * 1024
+export const MAX_IMAGE_RAW_BYTES = Math.floor(MAX_IMAGE_ENCODED_BYTES / BASE64_EXPANSION) // ~7.5MB
+export const MAX_IMAGE_INPUT_BYTES = 40 * 1024 * 1024 // sanity ceiling before we even attempt compression
+export const MAX_PDF_ENCODED_BYTES = 28 * 1024 * 1024 // headroom under the 32MB request cap for prompt text + JSON
+export const MAX_PDF_RAW_BYTES = Math.floor(MAX_PDF_ENCODED_BYTES / BASE64_EXPANSION) // ~21MB
+
+const MAX_IMAGE_DIMENSION = 2000 // stays well under every model's resolution tier; also Anthropic's own guidance for many-image requests
 
 export const languages = [
   { code: 'en', label: 'English' },
@@ -12,6 +24,59 @@ export const languages = [
   { code: 'zh', label: '中文 (Mandarin)' },
   { code: 'es', label: 'Español (Spanish)' },
 ]
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      URL.revokeObjectURL(url)
+      resolve(img)
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('Could not read that image file.'))
+    }
+    img.src = url
+  })
+}
+
+function canvasToBlob(canvas, quality) {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
+}
+
+/**
+ * Resizes and recompresses an oversized photo so it fits under Anthropic's
+ * 10MB-base64-encoded-per-image limit, instead of just rejecting it — phone
+ * photos are the most common reason a file is "too big."  Returns the
+ * original file untouched if it's already within budget.
+ */
+export async function compressImageToLimit(file, maxEncodedBytes = MAX_IMAGE_ENCODED_BYTES) {
+  const maxRawBytes = Math.floor(maxEncodedBytes / BASE64_EXPANSION)
+  if (file.size <= maxRawBytes) return file
+
+  const img = await loadImage(file)
+  const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(img.width, img.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(img.width * scale))
+  canvas.height = Math.max(1, Math.round(img.height * scale))
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
+
+  let quality = 0.9
+  let blob = await canvasToBlob(canvas, quality)
+  while (blob && blob.size > maxRawBytes && quality > 0.4) {
+    quality -= 0.15
+    blob = await canvasToBlob(canvas, quality)
+  }
+
+  if (!blob || blob.size > maxRawBytes) {
+    throw new Error(
+      'This photo is too large even after compression. Try cropping it to one page, or taking the photo at a lower resolution.',
+    )
+  }
+
+  return new File([blob], file.name.replace(/\.\w+$/, '.jpg'), { type: 'image/jpeg' })
+}
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -51,8 +116,12 @@ export async function annotateDocument({ file, categoryId, languageCode }) {
   if (!ACCEPTED_TYPES.includes(file.type)) {
     throw new Error('That file type isn’t supported. Upload a JPEG, PNG, WEBP, or PDF.')
   }
-  if (file.size > MAX_FILE_BYTES) {
-    throw new Error('That file is larger than 10MB. Try a single page, or a lower-resolution scan.')
+  const isPdf = file.type === 'application/pdf'
+  if (isPdf && file.size > MAX_PDF_RAW_BYTES) {
+    throw new Error('That PDF is larger than 20MB. Try a single page, or a lower-resolution scan.')
+  }
+  if (!isPdf && file.size > MAX_IMAGE_RAW_BYTES) {
+    throw new Error('That photo is too large. Upload it through the picker so it can be resized automatically, or crop it to one page first.')
   }
 
   const base64 = await fileToBase64(file)

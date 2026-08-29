@@ -2,7 +2,15 @@ import { useCallback, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { motion } from 'motion/react'
 import { getCategory } from '../data/categories.js'
-import { ACCEPTED_TYPES, MAX_FILE_BYTES, annotateDocument, languages } from '../lib/anthropic.js'
+import {
+  ACCEPTED_TYPES,
+  MAX_IMAGE_INPUT_BYTES,
+  MAX_IMAGE_RAW_BYTES,
+  MAX_PDF_RAW_BYTES,
+  annotateDocument,
+  compressImageToLimit,
+  languages,
+} from '../lib/anthropic.js'
 import AnnotationCard from '../components/AnnotationCard.jsx'
 import NotFound from './NotFound.jsx'
 
@@ -10,7 +18,7 @@ const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,.pdf'
 const STATUS = { IDLE: 'idle', ANALYZING: 'analyzing', DONE: 'done', ERROR: 'error' }
 
 function formatSize(bytes) {
-  return `${Math.round(bytes / 1024)} KB`
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`
 }
 
 export default function Upload() {
@@ -19,6 +27,8 @@ export default function Upload() {
 
   const [file, setFile] = useState(null)
   const [previewUrl, setPreviewUrl] = useState(null)
+  const [originalSize, setOriginalSize] = useState(null)
+  const [compressing, setCompressing] = useState(false)
   const [language, setLanguage] = useState('en')
   const [status, setStatus] = useState(STATUS.IDLE)
   const [error, setError] = useState(null)
@@ -27,20 +37,49 @@ export default function Upload() {
   const inputRef = useRef(null)
   const resultsRef = useRef(null)
 
-  const pickFile = useCallback((candidate) => {
+  const pickFile = useCallback(async (candidate) => {
     setError(null)
     setResults(null)
+    setOriginalSize(null)
     if (!candidate) return
     if (!ACCEPTED_TYPES.includes(candidate.type)) {
       setError('That file type isn’t supported. Upload a JPEG, PNG, WEBP, or PDF.')
       return
     }
-    if (candidate.size > MAX_FILE_BYTES) {
-      setError('That file is larger than 10MB. Try a single page, or a lower-resolution scan.')
+
+    const isPdf = candidate.type === 'application/pdf'
+    if (isPdf) {
+      if (candidate.size > MAX_PDF_RAW_BYTES) {
+        setError('That PDF is larger than 20MB. Try a single page, or a lower-resolution scan.')
+        return
+      }
+      setFile(candidate)
+      setPreviewUrl(null)
       return
     }
-    setFile(candidate)
-    setPreviewUrl(candidate.type === 'application/pdf' ? null : URL.createObjectURL(candidate))
+
+    if (candidate.size > MAX_IMAGE_INPUT_BYTES) {
+      setError('That photo is unusually large. Try a screenshot or a lower-resolution photo instead.')
+      return
+    }
+
+    if (candidate.size <= MAX_IMAGE_RAW_BYTES) {
+      setFile(candidate)
+      setPreviewUrl(URL.createObjectURL(candidate))
+      return
+    }
+
+    setCompressing(true)
+    try {
+      const compressed = await compressImageToLimit(candidate)
+      setOriginalSize(candidate.size)
+      setFile(compressed)
+      setPreviewUrl(URL.createObjectURL(compressed))
+    } catch (err) {
+      setError(err.message ?? 'That photo could not be resized for upload.')
+    } finally {
+      setCompressing(false)
+    }
   }, [])
 
   const handleDrop = useCallback(
@@ -74,6 +113,7 @@ export default function Upload() {
   const reset = useCallback(() => {
     setFile(null)
     setPreviewUrl(null)
+    setOriginalSize(null)
     setResults(null)
     setStatus(STATUS.IDLE)
     setError(null)
@@ -94,8 +134,8 @@ export default function Upload() {
         <h1 className="mt-4 text-4xl">Upload your document</h1>
         <p className="mt-3 max-w-xl text-[var(--color-ink-soft)]">{category.uploadCopy}</p>
         <p className="mt-2 text-xs text-[var(--color-ink-faint)]">
-          JPEG, PNG, WEBP, or PDF · up to 10MB · one page at a time. Nothing you upload is stored — it's used to
-          generate your explanation, then discarded.
+          JPEG, PNG, WEBP, or PDF · one page at a time · photos are resized automatically if they're large, PDFs
+          up to 20MB. Nothing you upload is stored — it's used to generate your explanation, then discarded.
         </p>
         <Link
           to={`/${category.id}/glossary`}
@@ -132,7 +172,13 @@ export default function Upload() {
               className="sr-only"
               onChange={(e) => pickFile(e.target.files?.[0])}
             />
-            {file ? (
+            {compressing ? (
+              <div className="flex flex-col items-center gap-3">
+                <span aria-hidden="true" className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--color-line-strong)] border-t-[var(--color-reference)]" />
+                <p className="text-sm font-medium">Resizing your photo…</p>
+                <p className="text-xs text-[var(--color-ink-faint)]">Large photos are compressed to fit the upload limit.</p>
+              </div>
+            ) : file ? (
               <div className="flex flex-col items-center gap-3">
                 {previewUrl ? (
                   <img src={previewUrl} alt={`Preview of ${file.name}`} className="max-h-56 rounded-md border border-[var(--color-line)] object-contain" />
@@ -140,7 +186,15 @@ export default function Upload() {
                   <div className="citation rounded-md border border-[var(--color-line)] bg-[var(--color-paper-sunken)] px-4 py-3 text-xs">PDF selected</div>
                 )}
                 <p className="text-sm font-medium">{file.name}</p>
-                <p className="text-xs text-[var(--color-ink-faint)]">{formatSize(file.size)}</p>
+                <p className="text-xs text-[var(--color-ink-faint)]">
+                  {originalSize ? (
+                    <>
+                      Resized from {formatSize(originalSize)} to {formatSize(file.size)} for upload
+                    </>
+                  ) : (
+                    formatSize(file.size)
+                  )}
+                </p>
                 <button type="button" onClick={reset} className="text-xs font-medium text-[var(--color-reference)] underline underline-offset-2">
                   Choose a different file
                 </button>
@@ -154,7 +208,7 @@ export default function Upload() {
                 <span className="text-sm font-medium text-[var(--color-ink)]">
                   Drop a file here, or <span className="text-[var(--color-reference)] underline underline-offset-2">browse</span>
                 </span>
-                <span className="text-xs text-[var(--color-ink-faint)]">JPEG, PNG, WEBP, or PDF — up to 10MB</span>
+                <span className="text-xs text-[var(--color-ink-faint)]">JPEG, PNG, WEBP, or PDF — large photos are resized automatically</span>
               </label>
             )}
           </div>
@@ -185,7 +239,7 @@ export default function Upload() {
 
           <button
             type="submit"
-            disabled={!file || status === STATUS.ANALYZING}
+            disabled={!file || compressing || status === STATUS.ANALYZING}
             className="mt-6 inline-flex items-center gap-2 rounded-md bg-[var(--color-reference)] px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-[var(--color-reference-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {status === STATUS.ANALYZING ? (
