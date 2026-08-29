@@ -25,6 +25,25 @@ export const languages = [
   { code: 'es', label: 'Español (Spanish)' },
 ]
 
+/**
+ * A digital file can mean several things — a native PDF (already supported,
+ * and usually gives better results than a photo since there's no blur or
+ * lighting to fight), a Word/Pages export (not something Claude's API
+ * accepts directly), or an iPhone photo saved as HEIC (not an accepted image
+ * type either). Give a specific, actionable message for the two common traps
+ * instead of a generic "unsupported file type."
+ */
+export function describeUnsupportedFile(candidate) {
+  const name = candidate?.name?.toLowerCase() ?? ''
+  if (/\.(docx?|pages|rtf|odt)$/.test(name)) {
+    return 'Word and Pages documents aren’t supported directly. Export or print it to PDF (File → Export → PDF, or File → Print → Save as PDF), then upload that instead.'
+  }
+  if (/\.(heic|heif)$/.test(name) || candidate?.type === 'image/heic' || candidate?.type === 'image/heif') {
+    return 'That looks like an iPhone HEIC photo, which isn’t supported. Take a screenshot of it instead, or switch your camera to Settings → Camera → Formats → “Most Compatible” before photographing.'
+  }
+  return 'That file type isn’t supported. Upload a JPEG, PNG, WEBP, or PDF.'
+}
+
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
@@ -114,7 +133,7 @@ export async function annotateDocument({ file, categoryId, languageCode }) {
     )
   }
   if (!ACCEPTED_TYPES.includes(file.type)) {
-    throw new Error('That file type isn’t supported. Upload a JPEG, PNG, WEBP, or PDF.')
+    throw new Error(describeUnsupportedFile(file))
   }
   const isPdf = file.type === 'application/pdf'
   if (isPdf && file.size > MAX_PDF_RAW_BYTES) {
@@ -157,6 +176,18 @@ export async function annotateDocument({ file, categoryId, languageCode }) {
   })
 
   if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('This deployment’s API key isn’t valid. That’s a site configuration issue, not something you can fix — let the site owner know.')
+    }
+    if (response.status === 413) {
+      throw new Error('That file is too large for the API to accept. Try a smaller photo or a shorter PDF.')
+    }
+    if (response.status === 429) {
+      throw new Error('Too many requests right now. Wait a moment and try again.')
+    }
+    if (response.status >= 500) {
+      throw new Error('Anthropic’s servers are having trouble right now. Try again in a minute.')
+    }
     const body = await response.text().catch(() => '')
     throw new Error(`The document couldn’t be analyzed right now (${response.status}). ${body.slice(0, 200)}`.trim())
   }

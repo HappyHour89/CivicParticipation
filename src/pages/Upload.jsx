@@ -9,12 +9,18 @@ import {
   MAX_PDF_RAW_BYTES,
   annotateDocument,
   compressImageToLimit,
+  describeUnsupportedFile,
   languages,
 } from '../lib/anthropic.js'
 import AnnotationCard from '../components/AnnotationCard.jsx'
+import DocumentExample from '../components/DocumentExample.jsx'
+import UploadStepper from '../components/UploadStepper.jsx'
 import NotFound from './NotFound.jsx'
 
-const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,.pdf'
+// Includes formats we don't accept (.docx, .heic, …) so they're still
+// selectable through the native picker — that's what lets us show a
+// specific, helpful message instead of the OS silently graying them out.
+const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.pages,.rtf,.odt,.heic,.heif'
 const STATUS = { IDLE: 'idle', ANALYZING: 'analyzing', DONE: 'done', ERROR: 'error' }
 
 function formatSize(bytes) {
@@ -43,7 +49,7 @@ export default function Upload() {
     setOriginalSize(null)
     if (!candidate) return
     if (!ACCEPTED_TYPES.includes(candidate.type)) {
-      setError('That file type isn’t supported. Upload a JPEG, PNG, WEBP, or PDF.')
+      setError(describeUnsupportedFile(candidate))
       return
     }
 
@@ -122,11 +128,14 @@ export default function Upload() {
 
   if (!category) return <NotFound />
 
+  const stepperCurrent = status === STATUS.ANALYZING ? 'analyzing' : status === STATUS.DONE ? 'results' : 'upload'
+
   return (
     <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8 sm:py-20">
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+        <UploadStepper current={stepperCurrent} />
         <span
-          className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium"
+          className="mt-6 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium"
           style={{ background: `var(--color-${category.color}-soft)`, color: `var(--color-${category.color})` }}
         >
           {category.name} upload
@@ -143,6 +152,7 @@ export default function Upload() {
         >
           Prefer to browse terms without uploading? Visit the glossary →
         </Link>
+        {status !== STATUS.DONE && <DocumentExample category={category} />}
       </motion.div>
 
       {status !== STATUS.DONE && (
